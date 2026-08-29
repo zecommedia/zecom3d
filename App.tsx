@@ -1,7 +1,8 @@
 
 import React, { useState, useEffect, useRef, Suspense, lazy, useCallback } from 'react';
 import { ImageFile, BatchItem, ImageAdjustments } from './types';
-import { generatePodImage, analyzeInsights, redesignPattern, creativePattern, cloneMockupToPattern } from './services/geminiService';
+import { generatePodImage, analyzeInsights, redesignPattern, creativePattern, cloneMockupToPattern, DEFAULT_SLEEVE_STYLE, SLEEVE_STYLE_LABELS } from './services/geminiService';
+import type { SleeveStyle } from './services/geminiService';
 import { exportToMockup, checkMockupServer, subscribeToProgress, exportBatch, crawlBoth } from './services/mockupService';
 import JSZip from 'jszip';
 
@@ -221,6 +222,8 @@ const App: React.FC = () => {
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   const [editTarget, setEditTarget] = useState<{ batchId: string; index: number; data: string; mode: 'normal' | 'pro' | 'white' | 'pattern' } | null>(null);
   const [hasProKey, setHasProKey] = useState(false);
+  // Kiểu hoạ tiết cho vùng tay áo (1/3 phải của pattern)
+  const [sleeveStyle, setSleeveStyle] = useState<SleeveStyle>(DEFAULT_SLEEVE_STYLE);
   const [dragSlotId, setDragSlotId] = useState<string | null>(null); // Feedback khi kéo thả vào slot cụ thể
   const folderInputRef = useRef<HTMLInputElement>(null);
 
@@ -386,7 +389,8 @@ const App: React.FC = () => {
           mode, 
           batch.name,
           mode === 'pro' ? batch.proBackgroundColor : undefined,
-          viewMode === 'STICKER'
+          viewMode === 'STICKER',
+          sleeveStyle
         );
         resUrls.push(b64);
       }
@@ -479,10 +483,10 @@ const App: React.FC = () => {
       
       if (mode === 'redesign') {
         // Redesign: use current pattern + edit prompt
-        newPattern = await redesignPattern(current3DImage, editPrompt);
+        newPattern = await redesignPattern(current3DImage, editPrompt, sleeveStyle);
       } else {
         // Creative: combine original theme with edit prompt to create new pattern
-        newPattern = await creativePattern(currentThemeName || 'abstract design', editPrompt);
+        newPattern = await creativePattern(currentThemeName || 'abstract design', editPrompt, sleeveStyle);
       }
       
       // Apply new pattern to 3D model
@@ -504,7 +508,7 @@ const App: React.FC = () => {
     setIsCloning(true);
     setClonedPattern(null);
     try {
-      const pattern = await cloneMockupToPattern(cloneImage);
+      const pattern = await cloneMockupToPattern(cloneImage, sleeveStyle);
       setClonedPattern(pattern);
     } catch (err: any) {
       alert("Lỗi Clone: " + err.message);
@@ -763,7 +767,7 @@ const App: React.FC = () => {
     try {
       const batches = getActiveBatches();
       const b = batches.find(x => x.id === editTarget.batchId);
-      const newB64 = await generatePodImage([], prompt, currentImage, editTarget.mode, b?.name || "design");
+      const newB64 = await generatePodImage([], prompt, currentImage, editTarget.mode, b?.name || "design", undefined, false, sleeveStyle);
       setEditTarget(prev => prev ? { ...prev, data: newB64 } : null);
       setActiveBatches(p => p.map(b => {
         if (b.id === editTarget.batchId) {
@@ -1006,6 +1010,21 @@ const App: React.FC = () => {
                    <>Export All</>
                  )}
                </button>
+               <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2">
+                 <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Tay áo</span>
+                 <div className="flex gap-1">
+                   {(Object.keys(SLEEVE_STYLE_LABELS) as SleeveStyle[]).map(style => (
+                     <button
+                       key={style}
+                       onClick={() => setSleeveStyle(style)}
+                       title="Kiểu hoạ tiết cho vùng tay áo (1/3 phải của pattern)"
+                       className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all ${sleeveStyle === style ? 'bg-violet-600 text-white' : 'text-slate-500 hover:bg-slate-100'}`}
+                     >
+                       {SLEEVE_STYLE_LABELS[style]}
+                     </button>
+                   ))}
+                 </div>
+               </div>
                <button disabled={isProcessingAll || activeBatches.length === 0} onClick={() => processAllMode('pattern')} className="bg-violet-600 text-white px-8 py-4 rounded-2xl font-black text-[12px] uppercase shadow-lg shadow-violet-100">RUN ALL 3D DESIGN</button>
             </div>
           </div>

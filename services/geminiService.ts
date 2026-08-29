@@ -13,6 +13,77 @@ const getSupportedMimeType = (type: string): string => {
   return 'image/jpeg';
 };
 
+// ─── SLEEVE ZONE ─────────────────────────────────────────────────────────────
+// Vùng tay áo (1/3 phải) bị cắt thành hai panel nhỏ, và cửa sổ cắt KHÔNG cố định:
+// 3D preview và PRINT.psd cắt ở toạ độ khác nhau, cùng một miếng art lại dùng cho
+// cả hai tay và có thể bị lật.
+// => Hoạ tiết ở đây phải "bất biến với crop": cắt bất kỳ chỗ nào cũng phải ra một
+//    mảng vải hoàn chỉnh. Đó là lý do cấm tuyệt đối chữ và vật thể lớn ở vùng này.
+//    (Prompt cũ không cấm, nên AI nhét chữ cỡ đại vào và tay áo in ra chỉ còn
+//     những mảnh chữ bị chặt đôi.)
+
+export type SleeveStyle = 'micro' | 'stripes' | 'solid' | 'texture';
+
+export const DEFAULT_SLEEVE_STYLE: SleeveStyle = 'micro';
+
+export const SLEEVE_STYLE_LABELS: Record<SleeveStyle, string> = {
+  micro: 'Hoạ tiết nhỏ',
+  stripes: 'Kẻ sọc',
+  solid: 'Trơn',
+  texture: 'Texture nền',
+};
+
+const SLEEVE_STYLE_RULES: Record<SleeveStyle, string> = {
+  micro: `Fill this zone with a SMALL-SCALE SEAMLESS ALL-OVER PRINT: tiny, simplified icons drawn from the theme, arranged on a regular grid or half-drop repeat. Each icon must be no wider than 6% of the zone width and must appear at least 8 times across the zone. Even spacing, even density, no clustering, no gaps.`,
+  stripes: `Fill this zone with EVENLY SPACED PARALLEL STRIPES running vertically from the very top edge to the very bottom edge. Constant stripe width (roughly 4-7% of the zone width each), 2-3 colours taken from the palette, no tapering, no variation in spacing, no interruptions, and no motifs laid on top of them.`,
+  solid: `Fill this zone with ONE FLAT SOLID COLOUR taken from the palette, or an extremely subtle tonal gradient of that same hue. No icons, no motifs, no lines, no texture, no shading detail whatsoever.`,
+  texture: `Fill this zone with the SAME BACKGROUND FIELD used behind the main subjects elsewhere on the canvas (flowing lines, tonal marks, organic texture), rendered at small scale and even density. Background texture ONLY - no subjects, no characters, no props.`,
+};
+
+const getSleevePromptBlock = (style: SleeveStyle) => `
+SLEEVE ZONE (THE RIGHT THIRD) - STRICT RULES:
+This third is NOT a picture. It is FABRIC. It will be cut into two small sleeve
+panels; the exact cut window is unknown, it may shift, and the SAME artwork is
+used on BOTH arms (possibly mirrored). It must therefore still read correctly
+when cropped ANYWHERE inside this third.
+
+${SLEEVE_STYLE_RULES[style]}
+
+HARD CONSTRAINTS FOR THIS ZONE:
+- ABSOLUTELY NO text, letters, kana, kanji, numbers, words, logos or signatures
+- NO characters, faces, mascots, or any single large subject
+- NO focal point, no centered composition, no vignette, no empty areas
+- Uniform, even density from edge to edge and from top to bottom
+- Any random rectangle cropped from this zone must look like complete, finished, intentional fabric
+- Same colour palette and same line weight as the rest of the canvas
+`;
+
+// Base pattern prompt template - dùng chung cho MỌI đường sinh pattern
+// (generate / redesign / creative / clone) để một lần sửa không bị lệch giữa các nhánh.
+const getPatternPromptTemplate = (sleeveStyle: SleeveStyle = DEFAULT_SLEEVE_STYLE) => `
+CRITICAL LAYOUT REQUIREMENTS FOR 3D T-SHIRT PATTERN:
+Create a full-bleed, fabric-style continuous artwork in 16:9 aspect ratio without borders, margins, or padding.
+The design must touch all four edges and fill the top and bottom completely, without centering vertically or leaving safe margins.
+
+The composition must be ONE continuous artwork visually organized into THREE EQUAL VERTICAL AREAS:
+- LEFT third (33%): Design for BACK of the shirt - a subject close-up or expressive pose with strong visual presence, with background texture filling the full height
+- CENTER third (33%): Design for FRONT of the shirt - a main action or focal moment on a solid uninterrupted background field. The central subject and its integrated small one-line lettering must be intentionally SMALL and RESTRAINED, occupying approximately 10% of the total canvas area, positioned exclusively in the centre, while the upper portion stays visually open but fully filled by the background
+- RIGHT third (33%): Design for SLEEVES (both arms) - governed by the SLEEVE ZONE rules below
+
+MANDATORY RULES:
+- NO background color changes, lines, panels, frames, or visible separations between sections
+- ONE consistent color palette across the entire canvas
+- Bold illustrated mascot/graphic style with clean thick outlines and exaggerated expressions
+- Strictly non-photorealistic and non-stock-photo
+- Background elements must flow vertically or organically in one consistent palette across the whole canvas
+- Highlights allowed only inside illustrated elements
+${getSleevePromptBlock(sleeveStyle)}
+FORBIDDEN ELEMENTS:
+- Technical text, labels, notes, dimensions, diagrams, guides
+- Mockups, unequal thirds, variable gaps, letterbox bars
+- Visible separations, standalone letters, decorative words (unless fully integrated without creating empty space)
+`;
+
 export const generatePodImage = async (
   images: ImageFile[], 
   customPrompt?: string, 
@@ -20,7 +91,8 @@ export const generatePodImage = async (
   mode: 'normal' | 'pro' | 'white' | 'pattern' = 'pro',
   themeName: string = "abstract design",
   backgroundColor: string = "#000000",
-  isSticker: boolean = false
+  isSticker: boolean = false,
+  sleeveStyle: SleeveStyle = DEFAULT_SLEEVE_STYLE
 ): Promise<string> => {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
@@ -85,7 +157,9 @@ export const generatePodImage = async (
     - Tuyệt đối không có mockup hay người mẫu.
   `;
 
-  const patternPrompt = `Create ONE single finished illustrated artwork for cut-and-sew / all-over print apparel. Theme ${themeName}. Create a full-bleed, fabric-style continuous artwork without borders, margins, or padding, ensuring the design touches all four edges and fills the top and bottom completely without centering vertically or leaving safe margins. The composition must be ONE continuous artwork visually organized into THREE EQUAL VERTICAL AREAS (LEFT / CENTER / RIGHT) of equal width with no background color changes, lines, panels, frames, or visible separations between them. The CENTER area must contain a main action or focal moment on a solid uninterrupted background field where the central subject and integrated small one-line lettering are intentionally SMALL and RESTRAINED, occupying approximately 10% of the total canvas area and positioned exclusively in the center while the upper portion remains visually open but fully filled by the background. The LEFT third must feature a subject close-up or expressive pose with strong visual presence and background texture filling the full height, while the RIGHT third includes themed secondary elements with balanced density filling the full height. The style must be a bold illustrated mascot or graphic style with clean thick outlines and exaggerated expressions, strictly non-photorealistic and non-stock-photo, with background elements flowing vertically or organically in one consistent color palette across the entire canvas. Highlights are allowed only inside illustrated elements. Forbidden elements include technical text, labels, notes, dimensions, diagrams, guides, mockups, unequal thirds, variable gaps, letterbox bars, visible separations, standalone letters, or decorative words unless fully integrated without creating empty space. Output ONE image.`;
+  const patternPrompt = `Create ONE single finished illustrated artwork for cut-and-sew / all-over print apparel. Theme: ${themeName}.
+${getPatternPromptTemplate(sleeveStyle)}
+Output ONE image.`;
 
   let finalPrompt = "";
   if (isPattern) {
@@ -201,35 +275,11 @@ export const analyzeInsights = async (keyword: string, images: ImageFile[]): Pro
   }
 };
 
-// Base pattern prompt template - used by all pattern generation functions
-const getPatternPromptTemplate = () => `
-CRITICAL LAYOUT REQUIREMENTS FOR 3D T-SHIRT PATTERN:
-Create a full-bleed, fabric-style continuous artwork in 16:9 aspect ratio without borders, margins, or padding.
-The design must touch all four edges and fill completely without centering or leaving safe margins.
-
-The composition must be ONE continuous artwork visually organized into THREE EQUAL VERTICAL AREAS:
-- LEFT third (33%): Design for BACK of the shirt - feature a subject close-up or expressive pose with strong visual presence
-- CENTER third (33%): Design for FRONT of the shirt - main focal point, intentionally SMALL and RESTRAINED (~10% of canvas area)
-- RIGHT third (33%): Design for SLEEVES (both arms) - themed secondary elements with balanced density
-
-MANDATORY RULES:
-- NO background color changes, lines, panels, frames, or visible separations between sections
-- ONE consistent color palette across the entire canvas
-- Bold illustrated mascot/graphic style with clean thick outlines
-- Strictly non-photorealistic and non-stock-photo
-- Background elements must flow vertically or organically
-- Highlights allowed only inside illustrated elements
-
-FORBIDDEN ELEMENTS:
-- Technical text, labels, notes, dimensions, diagrams, guides
-- Mockups, unequal thirds, variable gaps, letterbox bars
-- Visible separations, standalone letters, decorative words (unless fully integrated)
-`;
-
 // Redesign pattern - chỉnh sửa pattern hiện tại dựa trên prompt
 export const redesignPattern = async (
   currentPatternBase64: string,
-  editPrompt: string
+  editPrompt: string,
+  sleeveStyle: SleeveStyle = DEFAULT_SLEEVE_STYLE
 ): Promise<string> => {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
@@ -247,7 +297,7 @@ export const redesignPattern = async (
     "${editPrompt}"
     
     IMPORTANT: Apply the edit while MAINTAINING the correct pattern structure:
-    ${getPatternPromptTemplate()}
+    ${getPatternPromptTemplate(sleeveStyle)}
     
     - Keep the overall style and color palette consistent with the original
     - Only modify elements mentioned in the edit request
@@ -289,7 +339,8 @@ export const redesignPattern = async (
 // Creative mode - tạo prompt mới từ prompt cũ và yêu cầu chỉnh sửa
 export const creativePattern = async (
   originalTheme: string,
-  editPrompt: string
+  editPrompt: string,
+  sleeveStyle: SleeveStyle = DEFAULT_SLEEVE_STYLE
 ): Promise<string> => {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
@@ -301,7 +352,7 @@ export const creativePattern = async (
     
     Combine the original theme with the user's modification to create a NEW, CREATIVE pattern.
     
-    ${getPatternPromptTemplate()}
+    ${getPatternPromptTemplate(sleeveStyle)}
     
     Output ONE image.
   `;
@@ -341,7 +392,8 @@ export const creativePattern = async (
 
 // Clone mockup to pattern - chuyển từ mockup 3D sang pattern
 export const cloneMockupToPattern = async (
-  mockupImageBase64: string
+  mockupImageBase64: string,
+  sleeveStyle: SleeveStyle = DEFAULT_SLEEVE_STYLE
 ): Promise<string> => {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
@@ -359,7 +411,7 @@ export const cloneMockupToPattern = async (
     1. Extract the design/artwork/style from the input image
     2. Recreate it following the EXACT pattern structure below
     
-    ${getPatternPromptTemplate()}
+    ${getPatternPromptTemplate(sleeveStyle)}
     
     ADDITIONAL REQUIREMENTS:
     - Match the style, colors, and theme from the input image as closely as possible
