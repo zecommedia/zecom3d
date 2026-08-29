@@ -86,6 +86,74 @@ const PRESET_CONFIG = {
   ]
 };
 
+// ─── SLEEVE GEOMETRY ─────────────────────────────────────────────────────────
+// 1/3 phải của canvas là vùng dành cho tay áo (khớp với prompt sinh pattern).
+const SLEEVE_ZONE_START = 2 / 3;
+
+// Scale của hai decal tay áo. Khai báo ở đây để cửa sổ crop bên dưới luôn khớp
+// tỉ lệ với hộp decal thật sự dùng để render.
+const LEFT_SLEEVE_SCALE: [number, number, number] = [0.25, 0.65, 1.5];
+const RIGHT_SLEEVE_SCALE: [number, number, number] = [0.25, 0.7, 1.15];
+
+/**
+ * Cửa sổ crop (toạ độ tỉ lệ 0..1) cho một tay áo.
+ *
+ * Bề ngang được tính sao cho tỉ lệ ảnh crop khớp đúng tỉ lệ hộp decal, nên
+ * texture không còn bị bóp méo (crop cũ tỉ lệ 0.515 bị nhét vào decal 0.357).
+ *
+ * `align`: 'start' lấy sát mép trái của vùng, 'end' lấy sát mép phải — nhờ vậy
+ * hai tay không còn dùng chung một miếng ảnh giống hệt nhau như trước.
+ */
+const sleeveCropWindow = (
+  decalScale: [number, number, number],
+  align: 'start' | 'end'
+) => {
+  const decalAspect = decalScale[0] / decalScale[1];
+  const zoneWidth = 1 - SLEEVE_ZONE_START;
+  const width = Math.min(
+    (PRESET_CONFIG.naturalHeight * decalAspect) / PRESET_CONFIG.naturalWidth,
+    zoneWidth
+  );
+  const x = align === 'start' ? SLEEVE_ZONE_START : 1 - width;
+  return { x, y: 0, width, height: 1 };
+};
+
+/**
+ * Crop bằng toạ độ TỈ LỆ (0..1) của ảnh gốc.
+ *
+ * cropInfo trong preset dùng toạ độ "display" rồi mới quy đổi sang natural, nên
+ * vùng tay áo trước đây rơi vào x 1006→1376 thay vì đúng 1/3 phải (917→1376):
+ * mất 6.5% bên trái và mép crop chém ngang hoạ tiết. Toạ độ tỉ lệ bỏ hẳn vòng
+ * quy đổi đó nên vùng cắt luôn đúng với những gì prompt mô tả.
+ */
+const applyFractionalCrop = (
+  imageSrc: string,
+  frac: { x: number; y: number; width: number; height: number }
+): Promise<string> => {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d')!;
+
+      const srcX = Math.max(0, Math.min(frac.x * img.naturalWidth, img.naturalWidth - 1));
+      const srcY = Math.max(0, Math.min(frac.y * img.naturalHeight, img.naturalHeight - 1));
+      const srcW = Math.min(frac.width * img.naturalWidth, img.naturalWidth - srcX);
+      const srcH = Math.min(frac.height * img.naturalHeight, img.naturalHeight - srcY);
+
+      canvas.width = Math.max(1, Math.round(srcW));
+      canvas.height = Math.max(1, Math.round(srcH));
+
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
+
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(imageSrc);
+    img.src = imageSrc;
+  });
+};
+
 // Resize image to preset dimensions (1376x768) and return base64
 const resizeImageToPreset = (imageSrc: string): Promise<string> => {
   return new Promise((resolve) => {
@@ -530,11 +598,9 @@ const TShirt3DViewer: React.FC<TShirt3DViewerProps> = ({ newImageBase64, onApply
         // Back crop: x=2, y=17, width=273, height=441
         const backCropped = await applyCropToImage(resizedImage, { x: 2, y: 17, width: 273, height: 441 });
         
-        // Right side crop: x=585, y=29, width=236, height=428
-        const rightCropped = await applyCropToImage(resizedImage, { x: 585, y: 29, width: 236, height: 428 });
-        
-        // Left side crop: x=585, y=29, width=236, height=428 (same as right in preset)
-        const leftCropped = await applyCropToImage(resizedImage, { x: 585, y: 29, width: 236, height: 428 });
+        // Sleeves: đúng 1/3 phải của canvas, mỗi tay một cửa sổ riêng khớp tỉ lệ decal
+        const rightCropped = await applyFractionalCrop(resizedImage, sleeveCropWindow(RIGHT_SLEEVE_SCALE, 'end'));
+        const leftCropped = await applyFractionalCrop(resizedImage, sleeveCropWindow(LEFT_SLEEVE_SCALE, 'start'));
         
         console.log('[TShirt3D] All crop operations completed');
         
@@ -559,7 +625,7 @@ const TShirt3DViewer: React.FC<TShirt3DViewerProps> = ({ newImageBase64, onApply
           visible: true,
           position: [-0.23, -0.08, 0.01],
           rotation: [0.058407346410207, 0.008407346410207, 0.008407346410207],
-          scale: [0.25, 0.65, 1.5],
+          scale: LEFT_SLEEVE_SCALE,
           borderRadius: 0,
           layerType: 'image',
           color: null,
@@ -574,7 +640,7 @@ const TShirt3DViewer: React.FC<TShirt3DViewerProps> = ({ newImageBase64, onApply
           visible: true,
           position: [0.29, -0.12, -0.07],
           rotation: [-0.341592653589793, -0.441592653589793, -0.141592653589793],
-          scale: [0.25, 0.7, 1.15],
+          scale: RIGHT_SLEEVE_SCALE,
           borderRadius: 0,
           layerType: 'image',
           color: null,
